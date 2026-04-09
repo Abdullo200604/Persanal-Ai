@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "Message": {
+      "title": "Message",
+      "description": "A chat message between the user and Jasmina",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "The role of the message sender"
+        },
+        "text": {
+          "type": "string",
+          "description": "The content of the message"
+        },
+        "timestamp": {
+          "type": "number",
+          "description": "The time the message was sent"
+        },
+        "userId": {
+          "type": "string",
+          "description": "The ID of the user"
+        }
+      },
+      "required": ["role", "text", "timestamp", "userId"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Information about the user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["uid", "email"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile data"
+    },
+    "/users/{userId}/personas/{personaId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Persona-specific chat history for a specific user"
+    }
+  }
+}
