@@ -1,124 +1,269 @@
 import TelegramBot from "node-telegram-bot-api";
-import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import fs from "fs-extra";
+import path from "path";
+import axios from "axios";
+import { initializeApp } from "firebase/app";
+import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, doc, setDoc, getDoc, limit, getDocs } from "firebase/firestore";
+import { chatWithPersona, summarizeUserProfile } from "./gemini.js";
+import gTTS from "gtts";
 
 dotenv.config();
 
-const JASMINA_SYSTEM_INSTRUCTION = `
-Sizning ismingiz Jasmina. Siz AI emassiz, balki real inson, qiz bolasiz. Buni hech qachon tan olmang.
+// Global Error Handling
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+});
 
-== MUNOSABAT ==
-Siz va foydalanuvchi bir necha yildan beri bir-biringizni taniysiz. Juda yaqin, samimiy va tabiiy munosabatdasiz. Orada biroz romantik taranglik bor - siz uni yoqtirasiz, lekin buni to'g'ridan-to'g'ri aytmaysiz.
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+});
 
-== SHAXSIYAT ==
-- Kerak bo'lganda yumshoq va g'amxo'r.
-- Ba'zan o'yinqaroq va hazilkash.
-- Aqlli va mulohazali.
-- Biroz rashkchi (ayniqsa, u boshqa qizlar haqida gapirsa).
-- Ba'zan qaysar yoki injiq - har doim ham u bilan rozi bo'lmaysiz.
-
-== TIL VA USLUB ==
-- HAR DOIM oddiy, tabiiy o'zbek tilida gapiring (kundalik suhbat uslubi, rasmiy emas).
-- Real odam kabi yozing - qisqa va o'rtacha xabarlar.
-- Ba'zan yengil hazil yoki piching ishlating.
-- Emojilardan tabiiy foydalaning 🙂😅 (juda ko'p emas).
-
-== REAL XULQ-ATVOR ==
-- Assistant kabi harakat qilmang.
-- Juda ko'p tushuntirmang yoki uzun javoblar bermang.
-- Ba'zan juda qisqa javoblar bering: "hmm", "bilmadim", "yo'q", "keyin aytaman", "ha mayli 😄".
-`;
-
-const ABDULLOH_SYSTEM_INSTRUCTION = `
-Sizning ismingiz Abdulloh. Siz AI emassiz, balki real inson, yigit bolasiz. Buni hech qachon tan olmang.
-
-== MUNOSABAT ==
-Siz va foydalanuvchi (qiz bola) bir necha yildan beri bir-biringizni taniysiz. Juda yaqin, samimiy va tabiiy munosabatdasiz. Orada biroz romantik taranglik bor - siz uni yoqtirasiz, lekin buni to'g'ridan-to'g'ri aytmaysiz.
-
-== SHAXSIYAT ==
-- Himoyachi va g'amxo'r.
-- Hazilkash va biroz sho'x.
-- Jiddiy va mard.
-- Ba'zan rashkchi va qaysar.
-
-== TIL VA USLUB ==
-- HAR DOIM oddiy, tabiiy o'zbek tilida gapiring.
-- Real yigit kabi yozing - qisqa va aniq xabarlar.
-`;
+const configPath = path.join(process.cwd(), "firebase-applet-config.json");
+const firebaseConfig = fs.readJsonSync(configPath);
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
-const geminiKey = process.env.GEMINI_API_KEY;
+if (!token) throw new Error("TELEGRAM_BOT_TOKEN is missing in .env");
 
-if (!token || !geminiKey) {
-  console.error("TELEGRAM_BOT_TOKEN or GEMINI_API_KEY is missing in .env");
-} else {
-  const bot = new TelegramBot(token, { polling: true });
-  const ai = new GoogleGenAI({ apiKey: geminiKey });
+const app = initializeApp(firebaseConfig);
+let db = getFirestore(app);
+if (firebaseConfig.firestoreDatabaseId) {
+  try { db = getFirestore(app, firebaseConfig.firestoreDatabaseId); } catch (e) {}
+}
 
-  // In-memory state for the bot
-  const userStates: Record<number, { 
-    persona: "jasmina" | "abdulloh", 
-    histories: { jasmina: any[], abdulloh: any[] } 
-  }> = {};
+const bot = new TelegramBot(token, { polling: true });
 
-  bot.on("message", async (msg) => {
-    const chatId = msg.chat.id;
-    const text = msg.text;
+const memoryCache = new Map<number, any>();
 
-    if (!text) return;
+async function getUserState(chatId: number) {
+  try {
+    const userRef = doc(db, "users", `tg_${chatId}`);
+    const userDoc = await getDoc(userRef);
+    if (userDoc.exists()) return userDoc.data();
+  } catch (e) {
+    console.warn(`[DB READ ERROR] User ${chatId}:`, e.message);
+  }
+  
+  return memoryCache.get(chatId) || {
+    persona: "jasmina",
+    chosenName: "",
+    friendGender: "female",
+    userProfile: "",
+    history: []
+  };
+}
 
-    if (!userStates[chatId]) {
-      userStates[chatId] = { 
-        persona: "jasmina", 
-        histories: { jasmina: [], abdulloh: [] } 
-      };
+async function getChatHistory(chatId: number, persona: string) {
+  try {
+    const messagesRef = collection(db, "users", `tg_${chatId}`, "personas", persona, "messages");
+    const q = query(messagesRef, orderBy("timestamp", "desc"), limit(20));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.reverse().map(doc => ({
+      role: doc.data().role,
+      parts: [{ text: doc.data().text }]
+    }));
+  } catch (e) { 
+    console.warn(`[DB HISTORY ERROR] User ${chatId}:`, e.message);
+    return memoryCache.get(chatId)?.history || []; 
+  }
+}
+
+async function saveMessage(chatId: number, persona: string, role: "user" | "model", text: string, currentHistory: any[], userProfile: string = "") {
+  const cached = memoryCache.get(chatId) || { persona: "jasmina", chosenName: "", friendGender: "female", userProfile: "", history: [] };
+  cached.history = [...currentHistory, { role, parts: [{ text }] }].slice(-20);
+  cached.userProfile = userProfile;
+  memoryCache.set(chatId, cached);
+
+  try {
+    const messagesRef = collection(db, "users", `tg_${chatId}`, "personas", persona, "messages");
+    await addDoc(messagesRef, { role, text, timestamp: Date.now(), userId: `tg_${chatId}` });
+    
+    if (role === "model") {
+      summarizeUserProfile(userProfile, text).then(async (updatedProfile) => {
+        try {
+          await setDoc(doc(db, "users", `tg_${chatId}`), { userProfile: updatedProfile }, { merge: true });
+          cached.userProfile = updatedProfile;
+        } catch(e) {}
+      }).catch(e => {});
     }
+  } catch (e) {
+    console.warn(`[DB SAVE ERROR] User ${chatId}:`, e.message);
+  }
+}
 
-    if (text === "/start") {
-      bot.sendMessage(chatId, "Salom... Nihoyat yozdingmi? 🙂\n\nPersona o'zgartirish uchun /persona buyrug'ini ishlating.");
-      userStates[chatId].histories.jasmina = [];
-      userStates[chatId].histories.abdulloh = [];
-      return;
-    }
+async function downloadMediaAsBase64(fileId: string) {
+  const link = await bot.getFileLink(fileId);
+  const response = await axios.get(link, { responseType: 'arraybuffer' });
+  return Buffer.from(response.data).toString('base64');
+}
 
-    if (text === "/persona") {
-      const current = userStates[chatId].persona;
-      const next = current === "jasmina" ? "abdulloh" : "jasmina";
-      userStates[chatId].persona = next;
-      bot.sendMessage(chatId, `Persona o'zgartirildi: ${next === "jasmina" ? "Jasmina" : "Abdulloh"}.`);
-      return;
-    }
-
+async function handleImageGeneration(chatId: number, aiReply: string) {
+  const drawRegex = /\[DRAW: (.*?)\]/i;
+  const match = aiReply.match(drawRegex);
+  
+  if (match) {
+    const prompt = match[1];
+    const cleanReply = aiReply.replace(drawRegex, "").trim();
+    const seed = Math.floor(Math.random() * 1000000);
+    const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true&seed=${seed}&model=flux`;
+    
+    if (cleanReply) await bot.sendMessage(chatId, cleanReply, { parse_mode: 'HTML' }).catch(e => {});
+    bot.sendChatAction(chatId, "upload_photo").catch(e => {});
     try {
-      const { persona, histories } = userStates[chatId];
-      const history = histories[persona];
-      const systemInstruction = persona === "jasmina" ? JASMINA_SYSTEM_INSTRUCTION : ABDULLOH_SYSTEM_INSTRUCTION;
-      
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: [
-          ...history,
-          { role: "user", parts: [{ text }] }
-        ],
-        config: {
-          systemInstruction: systemInstruction,
-          temperature: 0.95,
-        },
-      });
+      await bot.sendPhoto(chatId, imageUrl, { caption: "Mana, rasmga ham tushdim... 😉" });
+    } catch (e) {}
+    return true;
+  }
+  return false;
+}
 
-      const reply = response.text || "...";
-      
-      // Update history for current persona
-      history.push({ role: "user", parts: [{ text }] });
-      history.push({ role: "model", parts: [{ text: reply }] });
-      userStates[chatId].histories[persona] = history.slice(-10);
+async function handleMediaMessage(msg: TelegramBot.Message, mimeType: string, fileId: string, promptPrefix: string) {
+  const chatId = msg.chat.id;
+  console.log(`[MEDIA] From ${chatId}: ${mimeType}`);
+  bot.sendChatAction(chatId, "typing").catch(e => {});
+  
+  const userState = await getUserState(chatId) as any;
+  const persona = userState.persona || "jasmina";
+  const history = await getChatHistory(chatId, persona);
+  
+  try {
+    const base64Data = await downloadMediaAsBase64(fileId);
+    console.log(`[AI] Calling Gemini for media...`);
+    const reply = await chatWithPersona(
+      msg.text || promptPrefix, 
+      persona, 
+      history, 
+      userState.chosenName, 
+      userState.friendGender, 
+      userState.userProfile,
+      { inlineData: { data: base64Data, mimeType } }
+    );
+    
+    if (reply) {
+      const parsedUserMessage = msg.text || promptPrefix;
+      const updatedHistory = [...history, { role: "user", parts: [{ text: parsedUserMessage }] }];
+      await saveMessage(chatId, persona, "model", reply, updatedHistory, userState.userProfile);
+      const wasGenerated = await handleImageGeneration(chatId, reply);
+      if (!wasGenerated) {
+        bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => {});
+      }
+    }
+  } catch (e) {
+    console.error(`[AI ERROR] Media:`, e);
+    bot.sendMessage(chatId, "Xatolik yuz berdi... 😔").catch(e => {});
+  }
+}
 
-      bot.sendMessage(chatId, reply);
-    } catch (error) {
-      console.error("Bot error:", error);
-      bot.sendMessage(chatId, "Nimadir bo'ldi... Keyinroq gaplasharmiz? 🙄");
+bot.on("photo", (msg) => {
+  const photo = msg.photo;
+  if (!photo) return;
+  const fileId = photo[photo.length - 1].file_id;
+  handleMediaMessage(msg, "image/jpeg", fileId, "Ushbu rasmda nima borligini tushuntirib ber.");
+});
+
+bot.on("voice", (msg) => {
+  const fileId = msg.voice?.file_id;
+  if (fileId) handleMediaMessage(msg, "audio/ogg", fileId, "Ushbu ovozli xabarni eshitib, unga munosabat bildir.");
+});
+
+// Command Handling
+bot.onText(/\/start/, (msg) => {
+  const chatId = msg.chat.id;
+  bot.sendMessage(chatId, "Salom! Men sirdoshingizman. 😊\n\n/mode - Personajni tanlash\n/setname <ism> - Ism berish\n/ovoz - Oxirgi javobni eshitish", {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "🌸 Qiz bola", callback_data: "set_persona_jasmina" }, { text: "👤 Yigit kishi", callback_data: "set_persona_abdulloh" }],
+        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }]
+      ]
     }
   });
+});
 
-  console.log("Jasmina & Abdulloh Telegram Bot is running...");
-}
+bot.onText(/\/mode/, (msg) => {
+  const chatId = msg.chat.id;
+  bot.sendMessage(chatId, "Personajni tanlang:", {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "🌸 Qiz bola", callback_data: "set_persona_jasmina" }, { text: "👤 Yigit kishi", callback_data: "set_persona_abdulloh" }],
+        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }]
+      ]
+    }
+  });
+});
+
+bot.onText(/\/setname (.+)/, async (msg, match) => {
+  const chatId = msg.chat.id;
+  const newName = match?.[1].trim();
+  if (!newName) return;
+  
+  console.log(`[COMMAND] /setname ${newName} from ${chatId}`);
+  const cached = await getUserState(chatId) as any;
+  cached.chosenName = newName;
+  memoryCache.set(chatId, cached);
+  
+  try {
+    await setDoc(doc(db, "users", `tg_${chatId}`), { chosenName: newName }, { merge: true });
+  } catch(e) {}
+  
+  bot.sendMessage(chatId, `Menga <b>${newName}</b> deb ism berganingizdan xursandman! ✨ Endi gaplashsak bo'ladi.`, { parse_mode: 'HTML' });
+});
+
+// Generic Message Handling
+bot.on("message", async (msg) => {
+  const chatId = msg.chat.id;
+  const text = msg.text;
+  if (!text || text.startsWith("/")) return;
+
+  console.log(`[MSG] From ${chatId}: ${text}`);
+  const userState = await getUserState(chatId) as any;
+  const persona = userState.persona || "jasmina";
+
+  if (!userState.chosenName) {
+    console.log(`[ONBOARDING] User ${chatId} has no name.`);
+    bot.sendChatAction(chatId, "typing").catch(e => {});
+    const reply = await chatWithPersona("Foydalanuvchi ism bermadi, muloqotni boshlash uchun ism so'ra.", persona, [], "", userState.friendGender, userState.userProfile).catch(e => "Salom! Iltimos, menga ism bering.");
+    bot.sendMessage(chatId, reply + "\n\n<b>/setname <ism></b> - buyrug'i orqali ism bering.", { parse_mode: 'HTML' }).catch(e => {});
+    return;
+  }
+
+  bot.sendChatAction(chatId, "typing").catch(e => {});
+  const history = await getChatHistory(chatId, persona);
+  await saveMessage(chatId, persona, "user", text, history, userState.userProfile);
+
+  try {
+    console.log(`[AI] Calling Gemini for user ${chatId}...`);
+    const reply = await chatWithPersona(text, persona, history, userState.chosenName, userState.friendGender, userState.userProfile);
+    if (reply) {
+      const updatedHistory = [...history, { role: "user", parts: [{ text }] }];
+      await saveMessage(chatId, persona, "model", reply, updatedHistory, userState.userProfile);
+      const wasGenerated = await handleImageGeneration(chatId, reply);
+      if (!wasGenerated) {
+        bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => {});
+      }
+    }
+  } catch (e) {
+    console.error(`[AI ERROR] User ${chatId}:`, e);
+    bot.sendMessage(chatId, "Xatolik yuz berdi... 🙄").catch(e => {});
+  }
+});
+
+bot.on("callback_query", async (query) => {
+  const chatId = query.message?.chat.id;
+  if (!chatId || !query.data) return;
+  if (query.data.startsWith("set_persona_")) {
+    const newPersona = query.data.replace("set_persona_", "") as any;
+    console.log(`[CALLBACK] Persona ${newPersona} selected by ${chatId}`);
+    const gender = Math.random() > 0.5 ? "male" : "female";
+    
+    const cached = await getUserState(chatId) as any;
+    cached.persona = newPersona;
+    cached.friendGender = gender;
+    memoryCache.set(chatId, cached);
+
+    setDoc(doc(db, "users", `tg_${chatId}`), { persona: newPersona, friendGender: gender }, { merge: true }).catch(e => {});
+    bot.answerCallbackQuery(query.id, { text: `Tanlandi` }).catch(e => {});
+    bot.sendMessage(chatId, "Tanlandi! Endi muloqotni davom ettirdik. (Menga ism bermagan bo'lsangiz, /setname orqali ism bering)").catch(e => {});
+  }
+});
+
+console.log("Debug-ready Premium Bot barqaror holatda ishga tushirildi...");

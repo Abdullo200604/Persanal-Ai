@@ -25,57 +25,11 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
-    
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    function isValidEmail(email) {
-      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
-    }
-
-    // ===============================================================
-    // Domain Validators
-    // ===============================================================
-
-    function isValidUser(data) {
-      return data.uid == request.auth.uid &&
-             isValidEmail(data.email) &&
-             data.createdAt is number;
-    }
-
-    function isValidMessage(data, userId) {
-      return data.role in ['user', 'model'] &&
-             data.text is string && data.text.size() <= 5000 &&
-             data.timestamp is number &&
-             data.userId == userId;
-    }
-
-    // ===============================================================
-    // Rules
-    // ===============================================================
-
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUser(request.resource.data) && hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'createdAt']);
-      allow update: if isOwner(userId) && isValidUser(request.resource.data) && hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'createdAt']);
-
-      match /personas/{personaId}/messages/{messageId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && isValidMessage(request.resource.data, userId) && hasOnlyAllowedFields(['role', 'text', 'timestamp', 'userId']);
-        allow delete: if isOwner(userId);
+      allow read, write: if userId.startsWith('tg_');
+      
+      match /{allSubcollections=**} {
+        allow read, write: if userId.startsWith('tg_');
       }
     }
   }

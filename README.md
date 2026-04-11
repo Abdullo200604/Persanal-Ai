@@ -1,20 +1,29 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Sirdosh AI 🌸👤
 
-# Run and deploy your AI Studio app
+Ushbu loyiha shaxsiy AI hamroh bo'lib, u turli xil personajlar (qiz bola yoki yigit kishi) ko'rinishida muloqot qiladi. Bot sizning uslubingizga moslashadi va unga o'zingiz ism berasiz.
 
-This contains everything you need to run your app locally.
+## Xususiyatlar
 
-View your app in AI Studio: https://ai.studio/apps/8476c53c-162a-4fd9-872f-daf33fb61a74
+- **Birlashgan tarix**: Telegram bot va sayt bir xil xotiradan (Firestore) foydalanadi.
+- **Dinamik Mavzular**: Jasmina uchun pushti/qizil va Abdulloh uchun ko'k/kulrang dizayn.
+- **Telegram Login**: Saytga Telegram orqali xavfsiz kirish imkoniyati.
+- **Gemini 2.0 AI**: Google-ning eng zamonaviy modeli yordamida "insondek" muloqot.
 
-## Run Locally
+## O'rnatish
 
-**Prerequisites:**  Node.js
+1. Kutubxonalarni o'rnating:
+   ```bash
+   npm install
+   ```
 
+2. `.env` fayliga kerakli API kalitlarni qo'shing:
+   - `GEMINI_API_KEY`
+   - `TELEGRAM_BOT_TOKEN`
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+3. Loyihani boshlang:
+   ```bash
+   npm run dev
+   ```
+
+## Havolalar
+- **Yo'riqnoma**: [walkthrough.md](file:///c:/Users/lwcar/.gemini/antigravity/brain/254632c0-2578-4feb-9121-0f5efef422b0/walkthrough.md)
