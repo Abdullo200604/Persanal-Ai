@@ -337,8 +337,8 @@ bot.on("message", async (msg) => {
   const userState = await getUserState(chatId) as any;
   const persona = userState.persona || "jasmina";
 
-  // AGAR ISM KUTILAYOTGAN BO'LSA (Onboarding)
-  if (!userState.chosenName && userState.awaitingName) {
+  // AGAR ISM KUTILAYOTGAN BO'LO'LSA (Onboarding)
+  if (userState.awaitingName) {
     console.log(`[ONBOARDING] Captured name for ${chatId}: ${text}`);
     userState.chosenName = text;
     userState.awaitingName = false;
@@ -387,9 +387,13 @@ bot.on("message", async (msg) => {
         bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => { });
       }
     }
-  } catch (e) {
+  } catch (e: any) {
     console.error(`[AI ERROR] User ${chatId}:`, e);
-    bot.sendMessage(chatId, "Xatolik yuz berdi... 🙄").catch(e => { });
+    if (e.message?.includes("429") || e.status === 429) {
+      bot.sendMessage(chatId, "Kechirasiz, hozirda botning kunlik limiti tugadi. 😔 Iltimos, bir ozdan keyin qayta urinib ko'ring yoki yangi API kalit ulab bering.").catch(e => { });
+    } else {
+      bot.sendMessage(chatId, "Xatolik yuz berdi... 🙄").catch(e => { });
+    }
   }
 });
 
