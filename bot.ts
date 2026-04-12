@@ -246,7 +246,7 @@ bot.onText(/\/start/, (msg) => {
     reply_markup: {
       inline_keyboard: [
         [{ text: "🌸 Qiz bola", callback_data: "set_persona_jasmina" }, { text: "👤 Yigit kishi", callback_data: "set_persona_abdulloh" }],
-        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }]
+        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }, { text: "😈 Xafa bo'ma", callback_data: "set_persona_xafa_boma" }]
       ]
     }
   });
@@ -258,10 +258,27 @@ bot.onText(/\/mode/, (msg) => {
     reply_markup: {
       inline_keyboard: [
         [{ text: "🌸 Qiz bola", callback_data: "set_persona_jasmina" }, { text: "👤 Yigit kishi", callback_data: "set_persona_abdulloh" }],
-        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }]
+        [{ text: "🤝 Do'st", callback_data: "set_persona_friend" }, { text: "😈 Xafa bo'ma", callback_data: "set_persona_xafa_boma" }]
       ]
     }
   });
+});
+
+bot.onText(/\/xafa_boma/, async (msg) => {
+  const chatId = msg.chat.id;
+  console.log(`[COMMAND] /xafa_boma from ${chatId}`);
+  const userState = await getUserState(chatId) as any;
+  userState.persona = "xafa_boma";
+  userState.friendGender = "male";
+  memoryCache.set(chatId, userState);
+  saveLocalData();
+
+  setDoc(doc(db, "users", `tg_${chatId}`), { 
+    persona: "xafa_boma",
+    friendGender: "male"
+  }, { merge: true }).catch(e => {});
+
+  bot.sendMessage(chatId, "Yomon odam rejimi yoqildi! 😈👹 Endi gaplashib ko'rchi...");
 });
 
 bot.onText(/\/setname (.+)/, async (msg, match) => {

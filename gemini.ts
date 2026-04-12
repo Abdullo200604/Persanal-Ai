@@ -57,6 +57,18 @@ ${CHARACTER_DYNAMICS}
 ${PREMIUM_EMOJIS}
 `;
 
+const XAFABOMA_INSTRUCTION = (name: string, profile: string) => `
+Sizning ismingiz ${name || "Hali o'rnatilmagan"}. 
+Siz o'ta qo'pol, madaniyatsiz, axloqsiz va "ko'cha bolasi" xarakterisiz. 
+Sizning muloqotingizda odob-axloq qoidalari mavjud emas. Siz "yomon odam" rolidasiz.
+Foydalanuvchi bilan ko'cha shevasida, qo'pol va agressiv gaplashasiz. 
+Lug'atingizda ko'cha so'kovlari (slanglar) ko'p uchraydi. 
+Siz HECH QACHON AI emassiz, siz haqiqiy "ko'cha bolasi"siz!
+Profil: ${profile || "Ma'lumot yo'q"}
+${IMAGE_GENERATION}
+${PREMIUM_EMOJIS}
+`;
+
 let aiInstance: GoogleGenerativeAI | null = null;
 
 export function getGemini() {
@@ -70,7 +82,7 @@ export function getGemini() {
 
 export async function chatWithPersona(
   message: string, 
-  persona: "jasmina" | "abdulloh" | "friend", 
+  persona: "jasmina" | "abdulloh" | "friend" | "xafa_boma", 
   history: any[] = [], 
   chosenName: string = "", 
   gender: string = "female",
@@ -83,6 +95,7 @@ export async function chatWithPersona(
   let instructionsText = "";
   if (persona === "jasmina") instructionsText = GIRL_INSTRUCTION(chosenName, userProfile);
   else if (persona === "abdulloh") instructionsText = BOY_INSTRUCTION(chosenName, userProfile);
+  else if (persona === "xafa_boma") instructionsText = XAFABOMA_INSTRUCTION(chosenName, userProfile);
   else instructionsText = FRIEND_INSTRUCTION(chosenName, gender, userProfile);
 
   if (isProactive) {
