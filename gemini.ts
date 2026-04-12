@@ -94,7 +94,7 @@ Suhbatni boshlash uchun oxirida bitta savol bering.`;
   
   // FIXED: The correct way to pass system instruction in newest SDK
   const model = ai.getGenerativeModel({ 
-    model: "gemini-1.5-flash",
+    model: "gemini-1.5-flash-latest",
     systemInstruction: instructionsText
   });
   
@@ -114,7 +114,7 @@ Suhbatni boshlash uchun oxirida bitta savol bering.`;
 
 export async function summarizeUserProfile(currentProfile: string, newInteraction: string) {
   const ai = getGemini();
-  const model = ai.getGenerativeModel({ model: "gemini-1.5-flash" });
+  const model = ai.getGenerativeModel({ model: "gemini-1.5-flash-latest" });
   const prompt = `Foydalanuvchi profilini yangilang. Eskisi: ${currentProfile}. Yangi xabar: ${newInteraction}. Faqat yangilangan o'zbekcha faktlarni yozing.`;
   const result = await model.generateContent(prompt);
   return result.response.text();
