@@ -6,7 +6,8 @@ import axios from "axios";
 import { initializeApp } from "firebase/app";
 import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, doc, setDoc, getDoc, limit, getDocs } from "firebase/firestore";
 import { chatWithPersona, summarizeUserProfile } from "./gemini.js";
-import gTTS from "gtts";
+import { UniversalEdgeTTS } from "edge-tts-universal";
+import gTTS from "gtts"; // Still imported just in case, or we can remove if unused.
 import cron from "node-cron";
 
 dotenv.config();
@@ -144,6 +145,11 @@ async function handleMediaMessage(msg: TelegramBot.Message, mimeType: string, fi
       const parsedUserMessage = msg.text || promptPrefix;
       const updatedHistory = [...history, { role: "user", parts: [{ text: parsedUserMessage }] }];
       await saveMessage(chatId, persona, "model", reply, updatedHistory, userState.userProfile);
+      
+      // /ovoz uchun oxirgi javobni saqlaymiz
+      const cleanReplyForVoice = reply.replace(/<[^>]*>/g, '').replace(/\[DRAW:.*?\]/gi, '').trim();
+      if (cleanReplyForVoice) lastBotReply.set(chatId, cleanReplyForVoice);
+
       const wasGenerated = await handleImageGeneration(chatId, reply);
       if (!wasGenerated) {
         bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => {});
@@ -209,6 +215,43 @@ bot.onText(/\/setname (.+)/, async (msg, match) => {
   bot.sendMessage(chatId, `Menga <b>${newName}</b> deb ism berganingizdan xursandman! ✨ Endi gaplashsak bo'ladi.`, { parse_mode: 'HTML' });
 });
 
+// /ovoz - Oxirgi bot javobini ovoz (audio) shaklida yuborish
+const lastBotReply = new Map<number, string>();
+
+bot.onText(/\/ovoz(.*)/, async (msg, match) => {
+  const chatId = msg.chat.id;
+  const customText = match?.[1]?.trim();
+
+  // Agar foydalanuvchi matn kiritmagan bo'lsa, oxirgi javobni ishlatamiz
+  const textToSpeak = customText || lastBotReply.get(chatId);
+
+  if (!textToSpeak) {
+    bot.sendMessage(chatId, "Hali siz bilan gaplashmadim. Avval biror narsa so'rang! 😊");
+    return;
+  }
+
+  bot.sendChatAction(chatId, "record_voice").catch(() => {});
+  console.log(`[OVOZ] Generating voice for ${chatId}: "${textToSpeak.slice(0, 50)}..."`);
+
+  const tmpFile = path.join(process.cwd(), `voice_${chatId}_${Date.now()}.mp3`);
+  try {
+    const tts = new UniversalEdgeTTS(textToSpeak, "uz-UZ-MadinaNeural");
+    const result = await tts.synthesize();
+    
+    if (result && result.audio) {
+      await fs.writeFile(tmpFile, Buffer.from(result.audio));
+      await bot.sendVoice(chatId, tmpFile);
+    } else {
+      throw new Error("TTS synthesis failed - no audio returned");
+    }
+  } catch (e) {
+    console.error(`[OVOZ ERROR] ${chatId}:`, e);
+    bot.sendMessage(chatId, "Ovoz yaratishda xatolik yuz berdi 😔").catch(() => {});
+  } finally {
+    fs.remove(tmpFile).catch(() => {});
+  }
+});
+
 // Generic Message Handling
 bot.on("message", async (msg) => {
   const chatId = msg.chat.id;
@@ -237,6 +280,9 @@ bot.on("message", async (msg) => {
     if (reply) {
       const updatedHistory = [...history, { role: "user", parts: [{ text }] }];
       await saveMessage(chatId, persona, "model", reply, updatedHistory, userState.userProfile);
+      // /ovoz uchun oxirgi javobni saqlaymiz
+      const cleanReplyForVoice = reply.replace(/<[^>]*>/g, '').replace(/\[DRAW:.*?\]/gi, '').trim();
+      if (cleanReplyForVoice) lastBotReply.set(chatId, cleanReplyForVoice);
       const wasGenerated = await handleImageGeneration(chatId, reply);
       if (!wasGenerated) {
         bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => {});
