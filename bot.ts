@@ -304,14 +304,13 @@ cron.schedule('*/5 * * * *', async () => {
   if (!currentWindow) return; // Tasodifiy oynalardan birida emasmiz
 
   try {
-    const usersSnapshot = await getDocs(collection(db, "users"));
+    // getDocs(collection(db, "users")) Firebase gRPC streamini bloklab qo'ymasligi uchun
+    // xotiradagi (memoryCache) faol foydalanuvchilar orqali aylanib yozamiz.
+    const activeChats = Array.from(memoryCache.keys());
     
-    for (const userDoc of usersSnapshot.docs) {
-      const userData = userDoc.data();
-      const chatIdStr = userDoc.id.replace('tg_', '');
-      const chatId = parseInt(chatIdStr);
-      if (isNaN(chatId)) continue;
-      if (!userData.chosenName) continue; // Faqat ism bergan (onboard bo'lgan) larga yozamiz
+    for (const chatId of activeChats) {
+      const userData = memoryCache.get(chatId) as any;
+      if (!userData || !userData.chosenName) continue; // Faqat ism bergan (onboard bo'lgan) larga yozamiz
       
       const lastProactive = userData.lastProactive || {};
       if (lastProactive[currentWindow] === todayStr) continue; // Bugun shu oyna uchun yozib bo'lingan
@@ -322,13 +321,17 @@ cron.schedule('*/5 * * * *', async () => {
 
       console.log(`[PROACTIVE] Sending ${currentWindow} message to ${chatId}`);
 
-      // Baza holatini avval yangilaymiz (takrorlanishning oldini olish uchun)
-      await setDoc(doc(db, "users", userDoc.id), {
-        lastProactive: {
-            ...lastProactive,
-            [currentWindow]: todayStr
-        }
-      }, { merge: true });
+      // Keshni va bazani yangilaymiz
+      userData.lastProactive = { ...lastProactive, [currentWindow]: todayStr };
+      memoryCache.set(chatId, userData);
+
+      try {
+        await setDoc(doc(db, "users", `tg_${chatId}`), {
+          lastProactive: userData.lastProactive
+        }, { merge: true });
+      } catch(e) {
+        console.error(`[PROACTIVE DB ERR] ${chatId}:`, e);
+      }
 
       // Jo'natish
       const persona = userData.persona || "jasmina";
@@ -336,7 +339,7 @@ cron.schedule('*/5 * * * *', async () => {
       
       try {
         const reply = await chatWithPersona(
-            " ", // Foydalanuvchi so'zi yo'q. Proactive trigger sifatida ishlaydi.
+            " ", // Foydalanuvchi so'zi yo'q. Proactive trigger
             persona, 
             history, 
             userData.chosenName, 
