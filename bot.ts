@@ -35,7 +35,35 @@ if (firebaseConfig.firestoreDatabaseId) {
 
 const bot = new TelegramBot(token, { polling: true });
 
+const LOCAL_DB_PATH = path.join(process.cwd(), "local_db.json");
 const memoryCache = new Map<number, any>();
+
+// Lokal ma'lumotlarni yuklash
+function loadLocalData() {
+  try {
+    if (fs.existsSync(LOCAL_DB_PATH)) {
+      const data = fs.readJsonSync(LOCAL_DB_PATH);
+      Object.keys(data).forEach(id => {
+        memoryCache.set(Number(id), data[id]);
+      });
+      console.log(`[LOCAL DB] Loaded ${Object.keys(data).length} user states.`);
+    }
+  } catch (e) {
+    console.error(`[LOCAL DB ERROR] Load:`, e.reason);
+  }
+}
+
+// Ma'lumotlarni lokal saqlash
+function saveLocalData() {
+  try {
+    const data = Object.fromEntries(memoryCache);
+    fs.writeJsonSync(LOCAL_DB_PATH, data, { spaces: 2 });
+  } catch (e) {
+    console.error(`[LOCAL DB ERROR] Save:`, e.reason);
+  }
+}
+
+loadLocalData();
 
 async function getUserState(chatId: number) {
   try {
@@ -67,7 +95,8 @@ async function getChatHistory(chatId: number, persona: string) {
     }));
   } catch (e) {
     console.warn(`[DB HISTORY ERROR] User ${chatId}:`, e.message);
-    return memoryCache.get(chatId)?.history || [];
+    const cached = memoryCache.get(chatId);
+    return cached?.history || [];
   }
 }
 
@@ -76,6 +105,7 @@ async function saveMessage(chatId: number, persona: string, role: "user" | "mode
   cached.history = [...currentHistory, { role, parts: [{ text }] }].slice(-20);
   cached.userProfile = userProfile;
   memoryCache.set(chatId, cached);
+  saveLocalData(); // Lokal saqlash
 
   try {
     const messagesRef = collection(db, "users", `tg_${chatId}`, "personas", persona, "messages");
@@ -313,6 +343,7 @@ bot.on("message", async (msg) => {
     userState.chosenName = text;
     userState.awaitingName = false;
     memoryCache.set(chatId, userState);
+    saveLocalData(); // Lokal saqlash
 
     try {
       await setDoc(doc(db, "users", `tg_${chatId}`), {
@@ -327,6 +358,11 @@ bot.on("message", async (msg) => {
 
   if (!userState.chosenName) {
     console.log(`[ONBOARDING] User ${chatId} has no name.`);
+
+    // Ism kutish rejimini yoqamiz (loop'ni oldini olish uchun)
+    userState.awaitingName = true;
+    memoryCache.set(chatId, userState);
+
     bot.sendChatAction(chatId, "typing").catch(e => { });
     const reply = await chatWithPersona("Foydalanuvchi ism bermadi, muloqotni boshlash uchun ism so'ra.", persona, [], "", userState.friendGender, userState.userProfile).catch(e => "Salom! Iltimos, menga ism bering.");
     bot.sendMessage(chatId, reply + "\n\nIltimos, menga birinchi bo'lib ism bering (shunchaki ismni yozib yuboring).", { parse_mode: 'HTML' }).catch(e => { });
@@ -368,8 +404,9 @@ bot.on("callback_query", async (query) => {
     const cached = await getUserState(chatId) as any;
     cached.persona = newPersona;
     cached.friendGender = gender;
-    cached.awaitingName = true; // Ism kutishni boshlaymiz
+    cached.awaitingName = true;
     memoryCache.set(chatId, cached);
+    saveLocalData(); // Lokal saqlash
 
     setDoc(doc(db, "users", `tg_${chatId}`), {
       persona: newPersona,
