@@ -7,6 +7,7 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, doc, setDoc, getDoc, limit, getDocs } from "firebase/firestore";
 import { chatWithPersona, summarizeUserProfile } from "./gemini.js";
 import gTTS from "gtts";
+import cron from "node-cron";
 
 dotenv.config();
 
@@ -267,3 +268,99 @@ bot.on("callback_query", async (query) => {
 });
 
 console.log("Debug-ready Premium Bot barqaror holatda ishga tushirildi...");
+
+// ============================================
+// Proactive Scheduler (Avtomat yozish tizimi)
+// ============================================
+cron.schedule('*/5 * * * *', async () => {
+  const now = new Date();
+  const tzOptions = { timeZone: 'Asia/Tashkent', hour12: false, hour: 'numeric' as const, minute: 'numeric' as const };
+  const formatter = new Intl.DateTimeFormat('en-US', tzOptions);
+  const parts = formatter.formatToParts(now);
+  let hourStr = parts.find(p => p.type === 'hour')?.value || "0";
+  let minuteStr = parts.find(p => p.type === 'minute')?.value || "0";
+  let hour = parseInt(hourStr) % 24;
+  let minute = parseInt(minuteStr);
+
+  // Date formatted as YYYY-MM-DD in Tashkent time
+  const dateOptions = { timeZone: 'Asia/Tashkent', year: 'numeric' as const, month: '2-digit' as const, day: '2-digit' as const };
+  const dateFormatter = new Intl.DateTimeFormat('en-CA', dateOptions);
+  const todayStr = dateFormatter.format(now);
+
+  let currentWindow: "morning" | "evening" | "night" | null = null;
+  let isWindowEnding = false;
+
+  if (hour >= 6 && hour < 8) {
+    currentWindow = "morning";
+    if (hour === 7 && minute >= 45) isWindowEnding = true;
+  } else if (hour >= 18 && hour < 20) {
+    currentWindow = "evening";
+    if (hour === 19 && minute >= 45) isWindowEnding = true;
+  } else if (hour === 23 || (hour >= 0 && hour < 3)) {
+    currentWindow = "night";
+    if (hour === 2 && minute >= 45) isWindowEnding = true;
+  }
+
+  if (!currentWindow) return; // Tasodifiy oynalardan birida emasmiz
+
+  try {
+    const usersSnapshot = await getDocs(collection(db, "users"));
+    
+    for (const userDoc of usersSnapshot.docs) {
+      const userData = userDoc.data();
+      const chatIdStr = userDoc.id.replace('tg_', '');
+      const chatId = parseInt(chatIdStr);
+      if (isNaN(chatId)) continue;
+      if (!userData.chosenName) continue; // Faqat ism bergan (onboard bo'lgan) larga yozamiz
+      
+      const lastProactive = userData.lastProactive || {};
+      if (lastProactive[currentWindow] === todayStr) continue; // Bugun shu oyna uchun yozib bo'lingan
+
+      // Ehtimollikni hisoblash
+      const willSend = isWindowEnding || (Math.random() < 0.1); 
+      if (!willSend) continue;
+
+      console.log(`[PROACTIVE] Sending ${currentWindow} message to ${chatId}`);
+
+      // Baza holatini avval yangilaymiz (takrorlanishning oldini olish uchun)
+      await setDoc(doc(db, "users", userDoc.id), {
+        lastProactive: {
+            ...lastProactive,
+            [currentWindow]: todayStr
+        }
+      }, { merge: true });
+
+      // Jo'natish
+      const persona = userData.persona || "jasmina";
+      const history = await getChatHistory(chatId, persona);
+      
+      try {
+        const reply = await chatWithPersona(
+            " ", // Foydalanuvchi so'zi yo'q. Proactive trigger sifatida ishlaydi.
+            persona, 
+            history, 
+            userData.chosenName, 
+            userData.friendGender, 
+            userData.userProfile,
+            undefined,
+            true // isProactive = true
+        );
+        
+        if (reply) {
+            const updatedHistory = [...history, { role: "user", parts: [{ text: " " }] }];
+            await saveMessage(chatId, persona, "model", reply, updatedHistory, userData.userProfile);
+            const wasGenerated = await handleImageGeneration(chatId, reply);
+            if (!wasGenerated) {
+              bot.sendMessage(chatId, reply, { parse_mode: 'HTML' }).catch(e => {});
+            }
+        }
+      } catch (e) {
+          console.error(`[PROACTIVE ERR] User ${chatId}:`, e);
+      }
+      
+      await new Promise(res => setTimeout(res, 2000)); // Spam bloklanmaslik uchun pauza
+    }
+  } catch (e) {
+      console.error("[CRON ERROR]:", e);
+  }
+});

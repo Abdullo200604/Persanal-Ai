@@ -8,12 +8,14 @@
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
+    "@types/node-cron": "^3.0.11",
     "axios": "^1.15.0",
     "dotenv": "^16.4.5",
     "edge-tts-universal": "^1.1.0",
     "firebase": "^11.4.0",
     "fs-extra": "^11.3.4",
     "gtts": "^0.2.1",
+    "node-cron": "^4.2.1",
     "node-telegram-bot-api": "^0.66.0"
   },
   "devDependencies": {

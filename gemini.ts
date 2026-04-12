@@ -75,7 +75,8 @@ export async function chatWithPersona(
   chosenName: string = "", 
   gender: string = "female",
   userProfile: string = "",
-  media?: { inlineData: { data: string, mimeType: string } }
+  media?: { inlineData: { data: string, mimeType: string } },
+  isProactive: boolean = false
 ) {
   const ai = getGemini();
   
@@ -83,6 +84,13 @@ export async function chatWithPersona(
   if (persona === "jasmina") instructionsText = GIRL_INSTRUCTION(chosenName, userProfile);
   else if (persona === "abdulloh") instructionsText = BOY_INSTRUCTION(chosenName, userProfile);
   else instructionsText = FRIEND_INSTRUCTION(chosenName, gender, userProfile);
+
+  if (isProactive) {
+    instructionsText += `\n\n== AVTOMATIK XABAR (PROACTIVE) ==
+Siz hozir foydalanuvchiga tasodifan, o'zingizdan o'zingiz yozyapsiz. 
+Iltimos, sutka vaqtiga e'tibor qilib, unga mos ravishda juda tabiiy, qisqa hol-ahvol so'rab xabar yozing (masalan, ertalab bo'lsa kun qanday o'tayotgani haqida, kechqurun bo'lsa nima ish qilib bo'lgani haqida). 
+Suhbatni boshlash uchun oxirida bitta savol bering.`;
+  }
   
   // FIXED: The correct way to pass system instruction in newest SDK
   const model = ai.getGenerativeModel({ 
